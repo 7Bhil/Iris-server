@@ -1,0 +1,4176 @@
+openapi: 3.1.0
+info:
+  title: Iris API
+  version: 1.0.0
+  description: |
+    Contrat d'API du logiciel de comptabilite Iris (SYSCOHADA / OHADA).
+    Source de verite pour le backend Laravel, le client React et l'application desktop.
+    Les montants sont transmis sous forme de chaines decimales (unites mineures ou decimales exactes) pour eviter les flottants.
+    Les dates sont au format ISO 8601 (YYYY-MM-DD ou date-time).
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Developpement local Laravel
+  - url: /api/v1
+    description: Serveur courant
+security:
+  - bearerAuth: []
+tags:
+  - name: Systeme
+  - name: Auth
+  - name: Entreprises
+  - name: Referentiel
+  - name: Fiscalite
+  - name: Utilisateurs
+  - name: Ecritures
+  - name: GED
+  - name: Tiers
+  - name: Facturation
+  - name: Tresorerie
+  - name: Etats
+  - name: Cloture
+  - name: Imports
+  - name: Sync
+
+paths:
+  /health:
+    get:
+      tags: [Systeme]
+      summary: Verifier l'etat de l'API
+      security: []
+      responses:
+        '200':
+          description: API disponible
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                  version:
+                    type: string
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Se connecter
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+                device_name:
+                  type: string
+      responses:
+        '200':
+          description: Authentification reussie ou MFA requise
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthSession'
+                  - $ref: '#/components/schemas/MfaChallenge'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/mfa/verify:
+    post:
+      tags: [Auth]
+      summary: Verifier le code MFA
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_id, code]
+              properties:
+                challenge_id:
+                  type: string
+                code:
+                  type: string
+      responses:
+        '200':
+          description: Session ouverte
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rafraichir la session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        '200':
+          description: Nouveaux jetons
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Se deconnecter
+      responses:
+        '204':
+          description: Deconnecte
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/forgot-password:
+    post:
+      tags: [Auth]
+      summary: Demander la reinitialisation du mot de passe
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '202':
+          description: Demande prise en compte
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /auth/reset-password:
+    post:
+      tags: [Auth]
+      summary: Reinitialiser le mot de passe
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, email, password, password_confirmation]
+              properties:
+                token:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+                password_confirmation:
+                  type: string
+                  format: password
+      responses:
+        '200':
+          description: Mot de passe modifie
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Profil et permissions de l'utilisateur courant
+      responses:
+        '200':
+          description: Utilisateur courant
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CurrentUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [Auth]
+      summary: Modifier le profil courant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                locale:
+                  type: string
+                theme:
+                  type: string
+                  enum: [light, dark, system]
+                password:
+                  type: string
+                  format: password
+                password_confirmation:
+                  type: string
+                  format: password
+      responses:
+        '200':
+          description: Profil modifie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /companies:
+    get:
+      tags: [Entreprises]
+      summary: Lister les entreprises accessibles
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Liste des entreprises
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyListResponse'
+    post:
+      tags: [Entreprises]
+      summary: Creer une entreprise (onboarding)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyCreate'
+      responses:
+        '201':
+          description: Entreprise creee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /companies/{companyId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Entreprises]
+      summary: Consulter une entreprise
+      responses:
+        '200':
+          description: Entreprise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Entreprises]
+      summary: Modifier les parametres de l'entreprise
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyUpdate'
+      responses:
+        '200':
+          description: Entreprise modifiee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /companies/{companyId}/establishments:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Entreprises]
+      summary: Lister les etablissements
+      responses:
+        '200':
+          description: Etablissements
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstablishmentListResponse'
+    post:
+      tags: [Entreprises]
+      summary: Creer un etablissement
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Establishment'
+      responses:
+        '201':
+          description: Etablissement cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstablishmentResponse'
+
+  /companies/{companyId}/establishments/{establishmentId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/EstablishmentId'
+    get:
+      tags: [Entreprises]
+      summary: Consulter un etablissement
+      responses:
+        '200':
+          description: Etablissement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstablishmentResponse'
+    patch:
+      tags: [Entreprises]
+      summary: Modifier un etablissement
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Establishment'
+      responses:
+        '200':
+          description: Etablissement modifie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EstablishmentResponse'
+
+  /companies/{companyId}/exercises:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Entreprises]
+      summary: Lister les exercices
+      responses:
+        '200':
+          description: Exercices
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExerciseListResponse'
+    post:
+      tags: [Entreprises]
+      summary: Creer un exercice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Exercise'
+      responses:
+        '201':
+          description: Exercice cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExerciseResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /companies/{companyId}/exercises/{exerciseId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/ExerciseId'
+    get:
+      tags: [Entreprises]
+      summary: Consulter un exercice
+      responses:
+        '200':
+          description: Exercice
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExerciseResponse'
+    patch:
+      tags: [Entreprises]
+      summary: Modifier un exercice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Exercise'
+      responses:
+        '200':
+          description: Exercice modifie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExerciseResponse'
+
+  /companies/{companyId}/accounts:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Referentiel]
+      summary: Consulter le plan comptable
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: account_class
+          in: query
+          schema:
+            type: string
+        - name: active
+          in: query
+          schema:
+            type: boolean
+        - name: parent_id
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Comptes du plan comptable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountListResponse'
+    post:
+      tags: [Referentiel]
+      summary: Creer une subdivision de compte
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Account'
+      responses:
+        '201':
+          description: Compte cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /companies/{companyId}/accounts/{accountId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/AccountId'
+    get:
+      tags: [Referentiel]
+      summary: Consulter un compte
+      responses:
+        '200':
+          description: Compte
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+    patch:
+      tags: [Referentiel]
+      summary: Modifier un compte
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Account'
+      responses:
+        '200':
+          description: Compte modifie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+    delete:
+      tags: [Referentiel]
+      summary: Supprimer un compte non utilise
+      responses:
+        '204':
+          description: Compte supprime
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /companies/{companyId}/journals:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Referentiel]
+      summary: Lister les journaux
+      responses:
+        '200':
+          description: Journaux
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalListResponse'
+    post:
+      tags: [Referentiel]
+      summary: Creer un journal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Journal'
+      responses:
+        '201':
+          description: Journal cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalResponse'
+
+  /companies/{companyId}/journals/{journalId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/JournalId'
+    get:
+      tags: [Referentiel]
+      summary: Consulter un journal
+      responses:
+        '200':
+          description: Journal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalResponse'
+    patch:
+      tags: [Referentiel]
+      summary: Modifier un journal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Journal'
+      responses:
+        '200':
+          description: Journal modifie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalResponse'
+    delete:
+      tags: [Referentiel]
+      summary: Desactiver un journal
+      responses:
+        '204':
+          description: Journal desactive
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /companies/{companyId}/fiscal-profile:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Fiscalite]
+      summary: Consulter le profil fiscal actif
+      responses:
+        '200':
+          description: Profil fiscal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FiscalProfileResponse'
+    patch:
+      tags: [Fiscalite]
+      summary: Modifier le profil fiscal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FiscalProfile'
+      responses:
+        '200':
+          description: Profil fiscal mis a jour
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FiscalProfileResponse'
+
+  /companies/{companyId}/taxes:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Fiscalite]
+      summary: Lister les taxes et leurs versions
+      responses:
+        '200':
+          description: Taxes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaxListResponse'
+    post:
+      tags: [Fiscalite]
+      summary: Creer une version de taxe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Tax'
+      responses:
+        '201':
+          description: Taxe creee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaxResponse'
+
+  /companies/{companyId}/taxes/{taxId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/TaxId'
+    get:
+      tags: [Fiscalite]
+      summary: Consulter une taxe
+      responses:
+        '200':
+          description: Taxe
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaxResponse'
+    patch:
+      tags: [Fiscalite]
+      summary: Modifier une taxe (cree une version)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Tax'
+      responses:
+        '200':
+          description: Taxe modifiee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaxResponse'
+
+  /companies/{companyId}/users:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Utilisateurs]
+      summary: Lister les utilisateurs de l'entreprise
+      parameters:
+        - name: role
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, invited, disabled]
+      responses:
+        '200':
+          description: Utilisateurs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyUserListResponse'
+    post:
+      tags: [Utilisateurs]
+      summary: Inviter un utilisateur
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role, scope]
+              properties:
+                email:
+                  type: string
+                  format: email
+                name:
+                  type: string
+                role:
+                  type: string
+                scope:
+                  $ref: '#/components/schemas/PermissionScope'
+      responses:
+        '201':
+          description: Invitation creee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyUserResponse'
+
+  /companies/{companyId}/users/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/UserId'
+    patch:
+      tags: [Utilisateurs]
+      summary: Modifier un utilisateur, son role ou son perimetre
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                role:
+                  type: string
+                status:
+                  type: string
+                  enum: [active, invited, disabled]
+                scope:
+                  $ref: '#/components/schemas/PermissionScope'
+      responses:
+        '200':
+          description: Utilisateur modifie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyUserResponse'
+
+  /companies/{companyId}/roles:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Utilisateurs]
+      summary: Lister les roles et permissions
+      responses:
+        '200':
+          description: Roles
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleListResponse'
+    post:
+      tags: [Utilisateurs]
+      summary: Creer un role personnalise
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Role'
+      responses:
+        '201':
+          description: Role cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleResponse'
+
+  /companies/{companyId}/entries:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Ecritures]
+      summary: Lister les ecritures
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - name: journal_id
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [draft, submitted, validated, rejected, posted]
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: account_id
+          in: query
+          schema:
+            type: string
+        - name: party_id
+          in: query
+          schema:
+            type: string
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Ecritures
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryListResponse'
+    post:
+      tags: [Ecritures]
+      summary: Creer une ecriture (brouillon ou soumise)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EntryWrite'
+      responses:
+        '201':
+          description: Ecriture creee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /companies/{companyId}/entries/import:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    post:
+      tags: [Ecritures]
+      summary: Importer des ecritures CSV/XLSX
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                mapping:
+                  type: string
+                  description: Mapping JSON des colonnes
+      responses:
+        '202':
+          description: Import accepte et traite en arriere-plan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportResponse'
+
+  /companies/{companyId}/entries/{entryId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/EntryId'
+    get:
+      tags: [Ecritures]
+      summary: Consulter une ecriture
+      responses:
+        '200':
+          description: Ecriture
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Ecritures]
+      summary: Modifier un brouillon
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EntryWrite'
+      responses:
+        '200':
+          description: Brouillon modifie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryResponse'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /companies/{companyId}/entries/{entryId}/submit:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/EntryId'
+    post:
+      tags: [Ecritures]
+      summary: Soumettre une ecriture a validation
+      responses:
+        '200':
+          description: Ecriture soumise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryResponse'
+
+  /companies/{companyId}/entries/{entryId}/validate:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/EntryId'
+    post:
+      tags: [Ecritures]
+      summary: Valider et comptabiliser une ecriture
+      responses:
+        '200':
+          description: Ecriture validee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /companies/{companyId}/entries/{entryId}/reject:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/EntryId'
+    post:
+      tags: [Ecritures]
+      summary: Rejeter une ecriture soumise
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Ecriture rejetee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryResponse'
+
+  /companies/{companyId}/entries/{entryId}/reverse:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/EntryId'
+    post:
+      tags: [Ecritures]
+      summary: Creer une ecriture de contrepassation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, reason]
+              properties:
+                date:
+                  type: string
+                  format: date
+                reason:
+                  type: string
+      responses:
+        '201':
+          description: Contrepassation creee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryResponse'
+
+  /companies/{companyId}/entry-templates:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Ecritures]
+      summary: Lister les modeles d'ecriture
+      responses:
+        '200':
+          description: Modeles
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryTemplateListResponse'
+    post:
+      tags: [Ecritures]
+      summary: Creer un modele d'ecriture
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EntryTemplate'
+      responses:
+        '201':
+          description: Modele cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryTemplateResponse'
+
+  /companies/{companyId}/entry-templates/{templateId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: templateId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Ecritures]
+      summary: Consulter un modele
+      responses:
+        '200':
+          description: Modele
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryTemplateResponse'
+    patch:
+      tags: [Ecritures]
+      summary: Modifier un modele
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EntryTemplate'
+      responses:
+        '200':
+          description: Modele modifie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryTemplateResponse'
+
+  /companies/{companyId}/recurring-entries:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Ecritures]
+      summary: Lister les ecritures recurrentes
+      responses:
+        '200':
+          description: Recurrences
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecurringEntryListResponse'
+    post:
+      tags: [Ecritures]
+      summary: Programmer une ecriture recurrente
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecurringEntry'
+      responses:
+        '201':
+          description: Recurrence creee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecurringEntryResponse'
+
+  /companies/{companyId}/attachments:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [GED]
+      summary: Lister les pieces justificatives
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: exercise_id
+          in: query
+          schema:
+            type: string
+        - name: type
+          in: query
+          schema:
+            type: string
+        - name: party_id
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Pieces justificatives
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentListResponse'
+    post:
+      tags: [GED]
+      summary: Televerser une piece justificative
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                type:
+                  type: string
+                reference:
+                  type: string
+                confidentiality:
+                  type: string
+                  enum: [normal, restricted, confidential]
+                entry_id:
+                  type: string
+                document_id:
+                  type: string
+      responses:
+        '201':
+          description: Piece enregistree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentResponse'
+
+  /companies/{companyId}/attachments/{attachmentId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/AttachmentId'
+    get:
+      tags: [GED]
+      summary: Consulter les metadonnees d'une piece
+      responses:
+        '200':
+          description: Piece
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentResponse'
+    delete:
+      tags: [GED]
+      summary: Supprimer une piece non rattachee
+      responses:
+        '204':
+          description: Piece supprimee
+
+  /companies/{companyId}/attachments/{attachmentId}/download:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/AttachmentId'
+    get:
+      tags: [GED]
+      summary: Telecharger une piece justificative
+      responses:
+        '200':
+          description: Fichier binaire
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+
+  /companies/{companyId}/parties:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Tiers]
+      summary: Lister les clients et fournisseurs
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [client, supplier, both]
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Tiers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartyListResponse'
+    post:
+      tags: [Tiers]
+      summary: Creer un tiers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Party'
+      responses:
+        '201':
+          description: Tiers cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartyResponse'
+
+  /companies/{companyId}/parties/{partyId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/PartyId'
+    get:
+      tags: [Tiers]
+      summary: Consulter un tiers
+      responses:
+        '200':
+          description: Tiers et encours
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartyResponse'
+    patch:
+      tags: [Tiers]
+      summary: Modifier un tiers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Party'
+      responses:
+        '200':
+          description: Tiers modifie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartyResponse'
+
+  /companies/{companyId}/parties/{partyId}/aging:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/PartyId'
+    get:
+      tags: [Tiers]
+      summary: Balance agee d'un tiers
+      responses:
+        '200':
+          description: Balance agee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgingResponse'
+
+  /companies/{companyId}/documents:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Facturation]
+      summary: Lister les documents commerciaux
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [quote, order, delivery_note, invoice, credit_note]
+        - name: party_id
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Documents
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentListResponse'
+    post:
+      tags: [Facturation]
+      summary: Creer un document commercial
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DocumentWrite'
+      responses:
+        '201':
+          description: Document cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentResponse'
+
+  /companies/{companyId}/documents/{documentId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/DocumentId'
+    get:
+      tags: [Facturation]
+      summary: Consulter un document
+      responses:
+        '200':
+          description: Document
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentResponse'
+    patch:
+      tags: [Facturation]
+      summary: Modifier un document brouillon
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DocumentWrite'
+      responses:
+        '200':
+          description: Document modifie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentResponse'
+
+  /companies/{companyId}/documents/{documentId}/transform:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/DocumentId'
+    post:
+      tags: [Facturation]
+      summary: Transformer un document (devis vers commande, facture, etc.)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target_type]
+              properties:
+                target_type:
+                  type: string
+                  enum: [order, delivery_note, invoice, credit_note]
+      responses:
+        '201':
+          description: Document cible cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentResponse'
+
+  /companies/{companyId}/documents/{documentId}/post:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/DocumentId'
+    post:
+      tags: [Facturation]
+      summary: Comptabiliser un document valide
+      responses:
+        '200':
+          description: Document comptabilise et ecriture generee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentPostResponse'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /companies/{companyId}/payments:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Facturation]
+      summary: Lister les reglements
+      parameters:
+        - name: party_id
+          in: query
+          schema:
+            type: string
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Reglements
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentListResponse'
+    post:
+      tags: [Facturation]
+      summary: Enregistrer un reglement
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentWrite'
+      responses:
+        '201':
+          description: Reglement cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentResponse'
+
+  /companies/{companyId}/payments/{paymentId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: paymentId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Facturation]
+      summary: Consulter un reglement
+      responses:
+        '200':
+          description: Reglement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentResponse'
+
+  /companies/{companyId}/letterings:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Facturation]
+      summary: Lister les lettrages
+      parameters:
+        - name: party_id
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Lettrages
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LetteringListResponse'
+    post:
+      tags: [Facturation]
+      summary: Creer un lettrage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LetteringWrite'
+      responses:
+        '201':
+          description: Lettrage cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LetteringResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /companies/{companyId}/letterings/{letteringId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: letteringId
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      tags: [Facturation]
+      summary: Delettrer selon permission
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+      responses:
+        '204':
+          description: Lettrage annule
+
+  /companies/{companyId}/treasury/accounts:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Tresorerie]
+      summary: Lister les comptes bancaires et caisses
+      responses:
+        '200':
+          description: Comptes de tresorerie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryAccountListResponse'
+    post:
+      tags: [Tresorerie]
+      summary: Creer un compte bancaire ou une caisse
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasuryAccount'
+      responses:
+        '201':
+          description: Compte cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryAccountResponse'
+
+  /companies/{companyId}/treasury/accounts/{accountId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: accountId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Tresorerie]
+      summary: Consulter un compte de tresorerie
+      responses:
+        '200':
+          description: Compte
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryAccountResponse'
+    patch:
+      tags: [Tresorerie]
+      summary: Modifier un compte de tresorerie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasuryAccount'
+      responses:
+        '200':
+          description: Compte modifie
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryAccountResponse'
+
+  /companies/{companyId}/treasury/accounts/{accountId}/movements:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: accountId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Tresorerie]
+      summary: Lister les mouvements d'un compte
+      responses:
+        '200':
+          description: Mouvements
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryMovementListResponse'
+    post:
+      tags: [Tresorerie]
+      summary: Enregistrer un encaissement, decaissement ou frais
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TreasuryMovementWrite'
+      responses:
+        '201':
+          description: Mouvement cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryMovementResponse'
+
+  /companies/{companyId}/treasury/transfers:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    post:
+      tags: [Tresorerie]
+      summary: Effectuer un virement interne
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_account_id, destination_account_id, amount, date]
+              properties:
+                source_account_id:
+                  type: string
+                destination_account_id:
+                  type: string
+                amount:
+                  $ref: '#/components/schemas/DecimalString'
+                date:
+                  type: string
+                  format: date
+                reference:
+                  type: string
+      responses:
+        '201':
+          description: Transfert enregistre
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryMovementResponse'
+
+  /companies/{companyId}/treasury/bank-statements/import:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    post:
+      tags: [Tresorerie]
+      summary: Importer un releve bancaire
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [account_id, file]
+              properties:
+                account_id:
+                  type: string
+                file:
+                  type: string
+                  format: binary
+                mapping:
+                  type: string
+      responses:
+        '202':
+          description: Import accepte
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportResponse'
+
+  /companies/{companyId}/treasury/reconciliations:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Tresorerie]
+      summary: Lister les rapprochements bancaires
+      responses:
+        '200':
+          description: Rapprochements
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationListResponse'
+    post:
+      tags: [Tresorerie]
+      summary: Creer un rapprochement bancaire
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReconciliationWrite'
+      responses:
+        '201':
+          description: Rapprochement cree
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationResponse'
+
+  /companies/{companyId}/treasury/reconciliations/{reconciliationId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: reconciliationId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Tresorerie]
+      summary: Consulter un rapprochement
+      responses:
+        '200':
+          description: Rapprochement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationResponse'
+    patch:
+      tags: [Tresorerie]
+      summary: Mettre a jour le rapprochement (correspondances, ecarts, validation)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReconciliationWrite'
+      responses:
+        '200':
+          description: Rapprochement mis a jour
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationResponse'
+
+  /companies/{companyId}/treasury/forecast:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Tresorerie]
+      summary: Prevision de tresorerie
+      parameters:
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Prevision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreasuryForecastResponse'
+
+  /companies/{companyId}/reports/general-ledger:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Etats]
+      summary: Grand livre par compte
+      parameters:
+        - name: account_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: exercise_id
+          in: query
+          schema:
+            type: string
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Grand livre
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeneralLedgerResponse'
+
+  /companies/{companyId}/reports/trial-balance:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Etats]
+      summary: Balance generale
+      parameters:
+        - name: exercise_id
+          in: query
+          schema:
+            type: string
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: account_class
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Balance generale
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrialBalanceResponse'
+
+  /companies/{companyId}/reports/auxiliary-balance:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Etats]
+      summary: Balance auxiliaire clients ou fournisseurs
+      parameters:
+        - name: party_type
+          in: query
+          schema:
+            type: string
+            enum: [client, supplier]
+        - name: exercise_id
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Balance auxiliaire
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrialBalanceResponse'
+
+  /companies/{companyId}/reports/financial-statements:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Etats]
+      summary: Etats financiers SYSCOHADA
+      parameters:
+        - name: exercise_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: system
+          in: query
+          schema:
+            type: string
+            enum: [SN, SMT]
+        - name: statement
+          in: query
+          schema:
+            type: string
+            enum: [balance_sheet, income_statement, cash_flow, notes]
+      responses:
+        '200':
+          description: Etats financiers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinancialStatementsResponse'
+
+  /companies/{companyId}/reports/journal:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Etats]
+      summary: Journal general
+      parameters:
+        - name: journal_id
+          in: query
+          schema:
+            type: string
+        - name: date_from
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: date_to
+          in: query
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Journal general
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryListResponse'
+
+  /companies/{companyId}/dashboard/executive:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Etats]
+      summary: Tableau de bord dirigeant
+      parameters:
+        - name: exercise_id
+          in: query
+          schema:
+            type: string
+        - name: establishment_id
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Indicateurs dirigeant
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutiveDashboardResponse'
+
+  /companies/{companyId}/dashboard/accounting:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Etats]
+      summary: Tableau de bord comptable
+      parameters:
+        - name: exercise_id
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Indicateurs comptables
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountingDashboardResponse'
+
+  /companies/{companyId}/exercises/{exerciseId}/closing-checklist:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/ExerciseId'
+    get:
+      tags: [Cloture]
+      summary: Checklist de cloture et controles par cycle
+      responses:
+        '200':
+          description: Checklist de cloture
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClosingChecklistResponse'
+
+  /companies/{companyId}/exercises/{exerciseId}/close:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/ExerciseId'
+    post:
+      tags: [Cloture]
+      summary: Cloturer un exercice
+      responses:
+        '200':
+          description: Exercice cloture
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExerciseResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /companies/{companyId}/exercises/{exerciseId}/reopen:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - $ref: '#/components/parameters/ExerciseId'
+    post:
+      tags: [Cloture]
+      summary: Reouvrir exceptionnellement un exercice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, authorization]
+              properties:
+                reason:
+                  type: string
+                authorization:
+                  type: string
+      responses:
+        '200':
+          description: Exercice reouvert
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExerciseResponse'
+
+  /companies/{companyId}/inventory-entries:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Cloture]
+      summary: Lister les ecritures d'inventaire et de regularisation
+      responses:
+        '200':
+          description: Ecritures d'inventaire
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryListResponse'
+    post:
+      tags: [Cloture]
+      summary: Creer une ecriture d'inventaire
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EntryWrite'
+      responses:
+        '201':
+          description: Ecriture d'inventaire creee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntryResponse'
+
+  /companies/{companyId}/imports:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    get:
+      tags: [Imports]
+      summary: Lister les imports et exports
+      responses:
+        '200':
+          description: Imports
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportListResponse'
+    post:
+      tags: [Imports]
+      summary: Lancer un import de referentiel ou de donnees
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [type, file]
+              properties:
+                type:
+                  type: string
+                  enum: [accounts, parties, opening_balances, entries, fixed_assets, bank_statement]
+                file:
+                  type: string
+                  format: binary
+                mapping:
+                  type: string
+      responses:
+        '202':
+          description: Import accepte
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportResponse'
+
+  /companies/{companyId}/imports/{importId}:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+      - name: importId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Imports]
+      summary: Consulter un import et son rapport d'erreurs
+      responses:
+        '200':
+          description: Import
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportResponse'
+
+  /companies/{companyId}/exports:
+    parameters:
+      - $ref: '#/components/parameters/CompanyId'
+    post:
+      tags: [Imports]
+      summary: Demander un export
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, format]
+              properties:
+                type:
+                  type: string
+                  enum: [trial_balance, general_ledger, journal, financial_statements, data_package]
+                format:
+                  type: string
+                  enum: [pdf, xlsx, csv, zip]
+                exercise_id:
+                  type: string
+      responses:
+        '202':
+          description: Export en file d'attente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportResponse'
+
+  /sync/push:
+    post:
+      tags: [Sync]
+      summary: Envoyer les operations offline en attente
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncPushRequest'
+      responses:
+        '200':
+          description: Resultat de la synchronisation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncPushResponse'
+
+  /sync/pull:
+    get:
+      tags: [Sync]
+      summary: Recuperer les changements serveur depuis une date
+      parameters:
+        - name: since
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: company_id
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Changements serveur
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncPullResponse'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    CompanyId:
+      name: companyId
+      in: path
+      required: true
+      schema:
+        type: string
+    EstablishmentId:
+      name: establishmentId
+      in: path
+      required: true
+      schema:
+        type: string
+    ExerciseId:
+      name: exerciseId
+      in: path
+      required: true
+      schema:
+        type: string
+    AccountId:
+      name: accountId
+      in: path
+      required: true
+      schema:
+        type: string
+    JournalId:
+      name: journalId
+      in: path
+      required: true
+      schema:
+        type: string
+    TaxId:
+      name: taxId
+      in: path
+      required: true
+      schema:
+        type: string
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+    EntryId:
+      name: entryId
+      in: path
+      required: true
+      schema:
+        type: string
+    AttachmentId:
+      name: attachmentId
+      in: path
+      required: true
+      schema:
+        type: string
+    PartyId:
+      name: partyId
+      in: path
+      required: true
+      schema:
+        type: string
+    DocumentId:
+      name: documentId
+      in: path
+      required: true
+      schema:
+        type: string
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PerPage:
+      name: per_page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  responses:
+    Unauthorized:
+      description: Authentification requise ou invalide
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Acces refuse
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Ressource introuvable
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Conflit avec l'etat courant
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ValidationError:
+      description: Donnees invalides
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationErrorResponse'
+    TooManyRequests:
+      description: Trop de requetes
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    DecimalString:
+      type: string
+      pattern: '^-?[0-9]+(\.[0-9]+)?$'
+      description: Montant decimal transmis en chaine pour eviter les flottants
+      examples: ['1250000.00']
+
+    DateString:
+      type: string
+      format: date
+
+    ErrorObject:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorObject'
+
+    ValidationErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          allOf:
+            - $ref: '#/components/schemas/ErrorObject'
+            - type: object
+              properties:
+                code:
+                  type: string
+                  const: VALIDATION_ERROR
+                fields:
+                  type: object
+                  additionalProperties:
+                    type: array
+                    items:
+                      type: string
+
+    PaginationMeta:
+      type: object
+      required: [current_page, per_page, total, last_page]
+      properties:
+        current_page:
+          type: integer
+        per_page:
+          type: integer
+        total:
+          type: integer
+        last_page:
+          type: integer
+
+    User:
+      type: object
+      required: [id, name, email, locale, theme]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        locale:
+          type: string
+        theme:
+          type: string
+          enum: [light, dark, system]
+        mfa_enabled:
+          type: boolean
+
+    PermissionScope:
+      type: object
+      required: [company_id]
+      properties:
+        company_id:
+          type: string
+        establishment_ids:
+          type: array
+          items:
+            type: string
+        folder_ids:
+          type: array
+          items:
+            type: string
+        journal_ids:
+          type: array
+          items:
+            type: string
+        period_from:
+          type: string
+          format: date
+        period_to:
+          type: string
+          format: date
+        all_establishments:
+          type: boolean
+
+    CurrentUser:
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - type: object
+          required: [permissions, scope]
+          properties:
+            role:
+              type: string
+            permissions:
+              type: array
+              items:
+                type: string
+                description: Format module.action (ex. entries.create)
+            scope:
+              $ref: '#/components/schemas/PermissionScope'
+
+    AuthSession:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [access_token, refresh_token, expires_in, user]
+          properties:
+            access_token:
+              type: string
+            refresh_token:
+              type: string
+            expires_in:
+              type: integer
+            user:
+              $ref: '#/components/schemas/CurrentUser'
+
+    MfaChallenge:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [mfa_required, challenge_id]
+          properties:
+            mfa_required:
+              type: boolean
+              const: true
+            challenge_id:
+              type: string
+
+    UserResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/CurrentUser'
+
+    Company:
+      type: object
+      required: [id, name, country, accounting_system, functional_currency, fiscal_profile_key]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        trade_name:
+          type: string
+        legal_form:
+          type: string
+        tax_id:
+          type: string
+          description: IFU ou identifiant fiscal
+        trade_register:
+          type: string
+          description: RCCM
+        country:
+          type: string
+        activity_sector:
+          type: string
+        address:
+          type: string
+        phone:
+          type: string
+        email:
+          type: string
+          format: email
+        logo_url:
+          type: string
+        accounting_system:
+          type: string
+          enum: [SN, SMT]
+        accounting_framework_version:
+          type: string
+        fiscal_profile_key:
+          type: string
+        functional_currency:
+          type: string
+          description: Code ISO 4217
+        allowed_currencies:
+          type: array
+          items:
+            type: string
+        rounding_mode:
+          type: string
+          enum: [half_up, half_down, floor, ceil]
+        fiscal_year_start_month:
+          type: integer
+          minimum: 1
+          maximum: 12
+        status:
+          type: string
+          enum: [active, disabled]
+
+    CompanyCreate:
+      allOf:
+        - $ref: '#/components/schemas/Company'
+        - type: object
+          properties:
+            establishment:
+              $ref: '#/components/schemas/Establishment'
+            exercise:
+              $ref: '#/components/schemas/Exercise'
+
+    CompanyUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+        trade_name:
+          type: string
+        legal_form:
+          type: string
+        tax_id:
+          type: string
+        trade_register:
+          type: string
+        address:
+          type: string
+        phone:
+          type: string
+        email:
+          type: string
+          format: email
+        logo_url:
+          type: string
+        activity_sector:
+          type: string
+        allowed_currencies:
+          type: array
+          items:
+            type: string
+        rounding_mode:
+          type: string
+          enum: [half_up, half_down, floor, ceil]
+        fiscal_year_start_month:
+          type: integer
+
+    CompanyResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Company'
+
+    CompanyListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Company'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    Establishment:
+      type: object
+      required: [id, company_id, name, code]
+      properties:
+        id:
+          type: string
+        company_id:
+          type: string
+        name:
+          type: string
+        code:
+          type: string
+        address:
+          type: string
+        phone:
+          type: string
+        is_head_office:
+          type: boolean
+        active:
+          type: boolean
+
+    EstablishmentResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Establishment'
+
+    EstablishmentListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Establishment'
+
+    Exercise:
+      type: object
+      required: [id, company_id, label, starts_on, ends_on, status]
+      properties:
+        id:
+          type: string
+        company_id:
+          type: string
+        label:
+          type: string
+        starts_on:
+          type: string
+          format: date
+        ends_on:
+          type: string
+          format: date
+        status:
+          type: string
+          enum: [open, closed, locked]
+        periods:
+          type: array
+          items:
+            type: object
+            required: [id, label, starts_on, ends_on, status]
+            properties:
+              id:
+                type: string
+              label:
+                type: string
+              starts_on:
+                type: string
+                format: date
+              ends_on:
+                type: string
+                format: date
+              status:
+                type: string
+                enum: [open, locked]
+
+    ExerciseResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Exercise'
+
+    ExerciseListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Exercise'
+
+    Account:
+      type: object
+      required: [id, company_id, number, label, account_class, nature]
+      properties:
+        id:
+          type: string
+        company_id:
+          type: string
+        number:
+          type: string
+        label:
+          type: string
+        account_class:
+          type: string
+        nature:
+          type: string
+          enum: [asset, liability, equity, income, expense, analytical]
+        parent_id:
+          type: string
+          nullable: true
+        type:
+          type: string
+          enum: [general, collective, auxiliary_client, auxiliary_supplier]
+        active:
+          type: boolean
+        direct_movement_allowed:
+          type: boolean
+        requires_lettering:
+          type: boolean
+        requires_reconciliation:
+          type: boolean
+        currency:
+          type: string
+
+    AccountResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Account'
+
+    AccountListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Account'
+
+    Journal:
+      type: object
+      required: [id, company_id, code, label, type, next_sequence]
+      properties:
+        id:
+          type: string
+        company_id:
+          type: string
+        code:
+          type: string
+        label:
+          type: string
+        type:
+          type: string
+          enum: [purchases, sales, bank, cash, miscellaneous, payroll, custom]
+        prefix:
+          type: string
+        next_sequence:
+          type: integer
+        sequence_format:
+          type: string
+        allowed_account_ids:
+          type: array
+          items:
+            type: string
+        active:
+          type: boolean
+
+    JournalResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Journal'
+
+    JournalListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Journal'
+
+    FiscalProfile:
+      type: object
+      required: [id, company_id, country, profile_key, effective_from, status]
+      properties:
+        id:
+          type: string
+        company_id:
+          type: string
+        country:
+          type: string
+        profile_key:
+          type: string
+        label:
+          type: string
+        effective_from:
+          type: string
+          format: date
+        status:
+          type: string
+          enum: [draft, locally_validated]
+        validated_by:
+          type: string
+        validated_at:
+          type: string
+          format: date-time
+        notes:
+          type: string
+
+    FiscalProfileResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/FiscalProfile'
+
+    Tax:
+      type: object
+      required: [id, company_id, name, rate, base, effective_from, accounting_account_id]
+      properties:
+        id:
+          type: string
+        company_id:
+          type: string
+        name:
+          type: string
+        nature:
+          type: string
+          enum: [vat_collected, vat_deductible, withholding, specific, exempt]
+        rate:
+          type: string
+          description: Taux en pourcentage decimal (ex. 18.00)
+        base:
+          type: string
+          enum: [amount_excl_tax, amount_incl_tax, fixed]
+        regime:
+          type: string
+        exemption_condition:
+          type: string
+        effective_from:
+          type: string
+          format: date
+        effective_to:
+          type: string
+          format: date
+          nullable: true
+        accounting_account_id:
+          type: string
+        active:
+          type: boolean
+
+    TaxResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Tax'
+
+    TaxListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Tax'
+
+    CompanyUser:
+      allOf:
+        - $ref: '#/components/schemas/User'
+        - type: object
+          properties:
+            role:
+              type: string
+            status:
+              type: string
+              enum: [active, invited, disabled]
+            scope:
+              $ref: '#/components/schemas/PermissionScope'
+            last_login_at:
+              type: string
+              format: date-time
+
+    CompanyUserResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/CompanyUser'
+
+    CompanyUserListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompanyUser'
+
+    Role:
+      type: object
+      required: [id, name, permissions]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        permissions:
+          type: array
+          items:
+            type: string
+        system:
+          type: boolean
+
+    RoleResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Role'
+
+    RoleListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+
+    EntryLineWrite:
+      type: object
+      required: [account_id, label, debit, credit]
+      properties:
+        account_id:
+          type: string
+        party_id:
+          type: string
+          nullable: true
+        label:
+          type: string
+        debit:
+          $ref: '#/components/schemas/DecimalString'
+        credit:
+          $ref: '#/components/schemas/DecimalString'
+        currency:
+          type: string
+        exchange_rate:
+          type: string
+        due_date:
+          type: string
+          format: date
+        analytical_axis_id:
+          type: string
+        analytical_value_id:
+          type: string
+
+    EntryWrite:
+      type: object
+      required: [journal_id, piece_number, piece_date, entry_date, label, lines]
+      properties:
+        journal_id:
+          type: string
+        piece_number:
+          type: string
+        piece_date:
+          type: string
+          format: date
+        entry_date:
+          type: string
+          format: date
+        label:
+          type: string
+        reference:
+          type: string
+        establishment_id:
+          type: string
+        submit:
+          type: boolean
+          default: false
+        lines:
+          type: array
+          minItems: 2
+          items:
+            $ref: '#/components/schemas/EntryLineWrite'
+
+    EntryLine:
+      allOf:
+        - $ref: '#/components/schemas/EntryLineWrite'
+        - type: object
+          required: [id, account_number, account_label, matched_amount]
+          properties:
+            id:
+              type: string
+            account_number:
+              type: string
+            account_label:
+              type: string
+            matched_amount:
+              $ref: '#/components/schemas/DecimalString'
+            attachments:
+              type: array
+              items:
+                $ref: '#/components/schemas/Attachment'
+
+    Entry:
+      type: object
+      required: [id, company_id, journal_id, piece_number, piece_date, entry_date, label, status, total_debit, total_credit, lines]
+      properties:
+        id:
+          type: string
+        company_id:
+          type: string
+        establishment_id:
+          type: string
+        journal_id:
+          type: string
+        journal_code:
+          type: string
+        piece_number:
+          type: string
+        piece_date:
+          type: string
+          format: date
+        entry_date:
+          type: string
+          format: date
+        label:
+          type: string
+        reference:
+          type: string
+        status:
+          type: string
+          enum: [draft, submitted, validated, rejected, posted]
+        total_debit:
+          $ref: '#/components/schemas/DecimalString'
+        total_credit:
+          $ref: '#/components/schemas/DecimalString'
+        balanced:
+          type: boolean
+        authored_by:
+          type: string
+        validated_by:
+          type: string
+        validated_at:
+          type: string
+          format: date-time
+        reversed_entry_id:
+          type: string
+          nullable: true
+        rejection_reason:
+          type: string
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntryLine'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    EntryResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Entry'
+
+    EntryListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Entry'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    EntryTemplate:
+      type: object
+      required: [id, company_id, name, journal_id, lines]
+      properties:
+        id:
+          type: string
+        company_id:
+          type: string
+        name:
+          type: string
+        journal_id:
+          type: string
+        label:
+          type: string
+        active:
+          type: boolean
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntryLineWrite'
+
+    EntryTemplateResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/EntryTemplate'
+
+    EntryTemplateListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntryTemplate'
+
+    RecurringEntry:
+      type: object
+      required: [id, company_id, template_id, frequency, next_run_date, status]
+      properties:
+        id:
+          type: string
+        company_id:
+          type: string
+        template_id:
+          type: string
+        frequency:
+          type: string
+          enum: [daily, weekly, monthly, quarterly, yearly]
+        next_run_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        status:
+          type: string
+          enum: [active, paused, finished]
+
+    RecurringEntryResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/RecurringEntry'
+
+    RecurringEntryListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecurringEntry'
+
+    Attachment:
+      type: object
+      required: [id, company_id, filename, mime_type, size, reference, confidentiality, created_at]
+      properties:
+        id:
+          type: string
+        company_id:
+          type: string
+        filename:
+          type: string
+        mime_type:
+          type: string
+        size:
+          type: integer
+        reference:
+          type: string
+        type:
+          type: string
+        confidentiality:
+          type: string
+          enum: [normal, restricted, confidential]
+        fingerprint:
+          type: string
+        entry_id:
+          type: string
+        document_id:
+          type: string
+        party_id:
+          type: string
+        uploaded_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    AttachmentResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Attachment'
+
+    AttachmentListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Attachment'
+
+    Party:
+      type: object
+      required: [id, company_id, type, name, account_id, currency]
+      properties:
+        id:
+          type: string
+        company_id:
+          type: string
+        type:
+          type: string
+          enum: [client, supplier, both]
+        name:
+          type: string
+        tax_id:
+          type: string
+        contact_name:
+          type: string
+        phone:
+          type: string
+        email:
+          type: string
+          format: email
+        address:
+          type: string
+        account_id:
+          type: string
+        payment_terms_days:
+          type: integer
+        credit_limit:
+          $ref: '#/components/schemas/DecimalString'
+        currency:
+          type: string
+        bank_details:
+          type: string
+        balance:
+          $ref: '#/components/schemas/DecimalString'
+        active:
+          type: boolean
+
+    PartyResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Party'
+
+    PartyListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Party'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    AgingResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [party_id, current, days_1_30, days_31_60, days_61_90, days_over_90, total]
+          properties:
+            party_id:
+              type: string
+            current:
+              $ref: '#/components/schemas/DecimalString'
+            days_1_30:
+              $ref: '#/components/schemas/DecimalString'
+            days_31_60:
+              $ref: '#/components/schemas/DecimalString'
+            days_61_90:
+              $ref: '#/components/schemas/DecimalString'
+            days_over_90:
+              $ref: '#/components/schemas/DecimalString'
+            total:
+              $ref: '#/components/schemas/DecimalString'
+
+    DocumentLineWrite:
+      type: object
+      required: [label, quantity, unit_price, tax_ids]
+      properties:
+        description:
+          type: string
+        quantity:
+          type: string
+        unit_price:
+          $ref: '#/components/schemas/DecimalString'
+        discount_rate:
+          type: string
+        account_id:
+          type: string
+        tax_ids:
+          type: array
+          items:
+            type: string
+
+    DocumentLine:
+      allOf:
+        - $ref: '#/components/schemas/DocumentLineWrite'
+        - type: object
+          required: [id, amount_excl_tax, tax_amount, amount_incl_tax]
+          properties:
+            id:
+              type: string
+            amount_excl_tax:
+              $ref: '#/components/schemas/DecimalString'
+            tax_amount:
+              $ref: '#/components/schemas/DecimalString'
+            amount_incl_tax:
+              $ref: '#/components/schemas/DecimalString'
+
+    DocumentWrite:
+      type: object
+      required: [type, party_id, issue_date, lines]
+      properties:
+        type:
+          type: string
+          enum: [quote, order, delivery_note, invoice, credit_note]
+        party_id:
+          type: string
+        number:
+          type: string
+        issue_date:
+          type: string
+          format: date
+        due_date:
+          type: string
+          format: date
+        currency:
+          type: string
+        reference:
+          type: string
+        notes:
+          type: string
+        source_document_id:
+          type: string
+        lines:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/DocumentLineWrite'
+
+    Document:
+      allOf:
+        - $ref: '#/components/schemas/DocumentWrite'
+        - type: object
+          required: [id, company_id, status, total_excl_tax, total_tax, total_incl_tax, amount_paid, amount_due]
+          properties:
+            id:
+              type: string
+            company_id:
+              type: string
+            status:
+              type: string
+              enum: [draft, validated, sent, accepted, refused, expired, partially_paid, paid, overdue, cancelled, posted]
+            total_excl_tax:
+              $ref: '#/components/schemas/DecimalString'
+            total_tax:
+              $ref: '#/components/schemas/DecimalString'
+            total_incl_tax:
+              $ref: '#/components/schemas/DecimalString'
+            amount_paid:
+              $ref: '#/components/schemas/DecimalString'
+            amount_due:
+              $ref: '#/components/schemas/DecimalString'
+            legal_mentions:
+              type: array
+              items:
+                type: string
+            lines:
+              type: array
+              items:
+                $ref: '#/components/schemas/DocumentLine'
+            created_at:
+              type: string
+              format: date-time
+
+    DocumentResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Document'
+
+    DocumentListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Document'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+
+    DocumentPostResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [document, entry]
+          properties:
+            document:
+              $ref: '#/components/schemas/Document'
+            entry:
+              $ref: '#/components/schemas/Entry'
+
+    PaymentWrite:
+      type: object
+      required: [party_id, amount, date, method]
+      properties:
+        party_id:
+          type: string
+        amount:
+          $ref: '#/components/schemas/DecimalString'
+        date:
+          type: string
+          format: date
+        method:
+          type: string
+          enum: [bank_transfer, check, cash, mobile_money, card, other]
+        reference:
+          type: string
+        treasury_account_id:
+          type: string
+        allocations:
+          type: array
+          items:
+            type: object
+            required: [document_id, amount]
+            properties:
+              document_id:
+                type: string
+              amount:
+                $ref: '#/components/schemas/DecimalString'
+
+    Payment:
+      allOf:
+        - $ref: '#/components/schemas/PaymentWrite'
+        - type: object
+          required: [id, company_id, status, created_at]
+          properties:
+            id:
+              type: string
+            company_id:
+              type: string
+            status:
+              type: string
+              enum: [draft, posted]
+            created_at:
+              type: string
+              format: date-time
+
+    PaymentResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Payment'
+
+    PaymentListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Payment'
+
+    LetteringWrite:
+      type: object
+      required: [party_id, entry_line_ids]
+      properties:
+        party_id:
+          type: string
+        entry_line_ids:
+          type: array
+          minItems: 2
+          items:
+            type: string
+
+    Lettering:
+      allOf:
+        - $ref: '#/components/schemas/LetteringWrite'
+        - type: object
+          required: [id, company_id, amount, created_at, created_by]
+          properties:
+            id:
+              type: string
+            company_id:
+              type: string
+            amount:
+              $ref: '#/components/schemas/DecimalString'
+            created_at:
+              type: string
+              format: date-time
+            created_by:
+              type: string
+
+    LetteringResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Lettering'
+
+    LetteringListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Lettering'
+
+    TreasuryAccount:
+      type: object
+      required: [id, company_id, type, name, currency, account_id, opening_balance, balance]
+      properties:
+        id:
+          type: string
+        company_id:
+          type: string
+        establishment_id:
+          type: string
+        type:
+          type: string
+          enum: [bank, cash]
+        name:
+          type: string
+        bank_name:
+          type: string
+        account_number:
+          type: string
+        currency:
+          type: string
+        account_id:
+          type: string
+        opening_balance:
+          $ref: '#/components/schemas/DecimalString'
+        balance:
+          $ref: '#/components/schemas/DecimalString'
+        negative_balance_alert:
+          type: boolean
+
+    TreasuryAccountResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/TreasuryAccount'
+
+    TreasuryAccountListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryAccount'
+
+    TreasuryMovementWrite:
+      type: object
+      required: [type, amount, date]
+      properties:
+        type:
+          type: string
+          enum: [receipt, disbursement, transfer, bank_fee, check, other]
+        amount:
+          $ref: '#/components/schemas/DecimalString'
+        date:
+          type: string
+          format: date
+        label:
+          type: string
+        reference:
+          type: string
+        party_id:
+          type: string
+        source_document_id:
+          type: string
+        destination_account_id:
+          type: string
+        reconciliation_status:
+          type: string
+          enum: [unreconciled, candidate, reconciled]
+
+    TreasuryMovement:
+      allOf:
+        - $ref: '#/components/schemas/TreasuryMovementWrite'
+        - type: object
+          required: [id, company_id, treasury_account_id, status, running_balance]
+          properties:
+            id:
+              type: string
+            company_id:
+              type: string
+            treasury_account_id:
+              type: string
+            status:
+              type: string
+              enum: [pending, posted]
+            running_balance:
+              $ref: '#/components/schemas/DecimalString'
+            entry_id:
+              type: string
+            created_at:
+              type: string
+              format: date-time
+
+    TreasuryMovementResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/TreasuryMovement'
+
+    TreasuryMovementListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreasuryMovement'
+
+    ReconciliationWrite:
+      type: object
+      required: [treasury_account_id, statement_date, opening_balance, closing_balance]
+      properties:
+        treasury_account_id:
+          type: string
+        statement_date:
+          type: string
+          format: date
+        opening_balance:
+          $ref: '#/components/schemas/DecimalString'
+        closing_balance:
+          $ref: '#/components/schemas/DecimalString'
+        matches:
+          type: array
+          items:
+            type: object
+            required: [movement_id, statement_line_reference]
+            properties:
+              movement_id:
+                type: string
+              statement_line_reference:
+                type: string
+        differences:
+          type: array
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+              amount:
+                $ref: '#/components/schemas/DecimalString'
+              justification:
+                type: string
+        status:
+          type: string
+          enum: [draft, validated]
+
+    Reconciliation:
+      allOf:
+        - $ref: '#/components/schemas/ReconciliationWrite'
+        - type: object
+          required: [id, company_id, status, created_at]
+          properties:
+            id:
+              type: string
+            company_id:
+              type: string
+            validated_at:
+              type: string
+              format: date-time
+            validated_by:
+              type: string
+
+    ReconciliationResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Reconciliation'
+
+    ReconciliationListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reconciliation'
+
+    TreasuryForecastResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [periods, accounts]
+          properties:
+            periods:
+              type: array
+              items:
+                type: object
+                properties:
+                  period:
+                    type: string
+                  opening_balance:
+                    $ref: '#/components/schemas/DecimalString'
+                  inflows:
+                    $ref: '#/components/schemas/DecimalString'
+                  outflows:
+                    $ref: '#/components/schemas/DecimalString'
+                  closing_balance:
+                    $ref: '#/components/schemas/DecimalString'
+            accounts:
+              type: array
+              items:
+                $ref: '#/components/schemas/TreasuryAccount'
+
+    GeneralLedgerResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [account, lines, opening_balance, closing_balance]
+          properties:
+            account:
+              $ref: '#/components/schemas/Account'
+            opening_balance:
+              $ref: '#/components/schemas/DecimalString'
+            closing_balance:
+              $ref: '#/components/schemas/DecimalString'
+            lines:
+              type: array
+              items:
+                type: object
+                required: [entry_id, entry_date, journal_code, piece_number, label, debit, credit, running_balance]
+                properties:
+                  entry_id:
+                    type: string
+                  entry_date:
+                    type: string
+                    format: date
+                  journal_code:
+                    type: string
+                  piece_number:
+                    type: string
+                  label:
+                    type: string
+                  debit:
+                    $ref: '#/components/schemas/DecimalString'
+                  credit:
+                    $ref: '#/components/schemas/DecimalString'
+                  running_balance:
+                    $ref: '#/components/schemas/DecimalString'
+                  attachment_count:
+                    type: integer
+
+    TrialBalanceResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [rows, totals]
+          properties:
+            rows:
+              type: array
+              items:
+                type: object
+                required: [account_id, account_number, account_label, total_debit, total_credit, balance_debit, balance_credit]
+                properties:
+                  account_id:
+                    type: string
+                  account_number:
+                    type: string
+                  account_label:
+                    type: string
+                  total_debit:
+                    $ref: '#/components/schemas/DecimalString'
+                  total_credit:
+                    $ref: '#/components/schemas/DecimalString'
+                  balance_debit:
+                    $ref: '#/components/schemas/DecimalString'
+                  balance_credit:
+                    $ref: '#/components/schemas/DecimalString'
+            totals:
+              type: object
+              required: [total_debit, total_credit, balanced]
+              properties:
+                total_debit:
+                  $ref: '#/components/schemas/DecimalString'
+                total_credit:
+                  $ref: '#/components/schemas/DecimalString'
+                balanced:
+                  type: boolean
+
+    FinancialStatementsResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [exercise_id, system, model_version, generated_at, statements]
+          properties:
+            exercise_id:
+              type: string
+            system:
+              type: string
+              enum: [SN, SMT]
+            model_version:
+              type: string
+            generated_at:
+              type: string
+              format: date-time
+            warnings:
+              type: array
+              items:
+                type: string
+            statements:
+              type: object
+              properties:
+                balance_sheet:
+                  type: object
+                  additionalProperties: true
+                income_statement:
+                  type: object
+                  additionalProperties: true
+                cash_flow:
+                  type: object
+                  additionalProperties: true
+                notes:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+                previous_exercise:
+                  type: object
+                  additionalProperties: true
+
+    ExecutiveDashboardResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [treasury, revenue, expenses, provisional_result, receivables, payables, alerts]
+          properties:
+            treasury:
+              type: object
+              properties:
+                available:
+                  $ref: '#/components/schemas/DecimalString'
+                forecast:
+                  $ref: '#/components/schemas/DecimalString'
+            revenue:
+              $ref: '#/components/schemas/DecimalString'
+            expenses:
+              $ref: '#/components/schemas/DecimalString'
+            provisional_result:
+              $ref: '#/components/schemas/DecimalString'
+            receivables:
+              type: object
+              properties:
+                due:
+                  $ref: '#/components/schemas/DecimalString'
+                upcoming:
+                  $ref: '#/components/schemas/DecimalString'
+            payables:
+              type: object
+              properties:
+                due:
+                  $ref: '#/components/schemas/DecimalString'
+                upcoming:
+                  $ref: '#/components/schemas/DecimalString'
+            top_parties:
+              type: array
+              items:
+                type: object
+                properties:
+                  party_id:
+                    type: string
+                  name:
+                    type: string
+                  amount:
+                    $ref: '#/components/schemas/DecimalString'
+            monthly_series:
+              type: array
+              items:
+                type: object
+                properties:
+                  month:
+                    type: string
+                  revenue:
+                    $ref: '#/components/schemas/DecimalString'
+                  expenses:
+                    $ref: '#/components/schemas/DecimalString'
+            alerts:
+              type: array
+              items:
+                type: object
+                properties:
+                  type:
+                    type: string
+                  severity:
+                    type: string
+                    enum: [info, warning, critical]
+                  message:
+                    type: string
+                  target:
+                    type: string
+
+    AccountingDashboardResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [pending_entries, missing_attachments, unlettered_lines, suspense_accounts, unreconciled_banks, closing_progress]
+          properties:
+            pending_entries:
+              type: integer
+            missing_attachments:
+              type: integer
+            unlettered_lines:
+              type: integer
+            suspense_accounts:
+              type: integer
+            unreconciled_banks:
+              type: integer
+            closing_progress:
+              type: object
+              properties:
+                total:
+                  type: integer
+                completed:
+                  type: integer
+                percent:
+                  type: number
+                tasks:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      label:
+                        type: string
+                      status:
+                        type: string
+                        enum: [todo, done, blocked]
+                      target:
+                        type: string
+
+    ClosingCheckStatus:
+      type: object
+      required: [id, cycle, label, status, blocking]
+      properties:
+        id:
+          type: string
+        cycle:
+          type: string
+          enum: [treasury, receivables, payables, inventories, fixed_assets, payroll, tax, equity]
+        label:
+          type: string
+        status:
+          type: string
+          enum: [ok, warning, blocked, todo]
+        blocking:
+          type: boolean
+        detail:
+          type: string
+        target:
+          type: string
+
+    ClosingChecklistResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [exercise_id, can_close, controls]
+          properties:
+            exercise_id:
+              type: string
+            can_close:
+              type: boolean
+            controls:
+              type: array
+              items:
+                $ref: '#/components/schemas/ClosingCheckStatus'
+
+    ImportResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [id, type, status, total_rows, accepted_rows, rejected_rows, errors]
+          properties:
+            id:
+              type: string
+            type:
+              type: string
+            status:
+              type: string
+              enum: [queued, processing, completed, failed]
+            total_rows:
+              type: integer
+            accepted_rows:
+              type: integer
+            rejected_rows:
+              type: integer
+            progress:
+              type: number
+            errors:
+              type: array
+              items:
+                type: object
+                properties:
+                  row:
+                    type: integer
+                  column:
+                    type: string
+                  message:
+                    type: string
+
+    ImportListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportResponse/properties/data'
+
+    ExportResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [id, type, format, status]
+          properties:
+            id:
+              type: string
+            type:
+              type: string
+            format:
+              type: string
+            status:
+              type: string
+              enum: [queued, processing, completed, failed]
+            download_url:
+              type: string
+
+    SyncOperation:
+      type: object
+      required: [operation_id, entity, action, payload]
+      properties:
+        operation_id:
+          type: string
+        entity:
+          type: string
+        action:
+          type: string
+          enum: [create, update, delete]
+        payload:
+          type: object
+          additionalProperties: true
+        client_created_at:
+          type: string
+          format: date-time
+
+    SyncPushRequest:
+      type: object
+      required: [operations]
+      properties:
+        company_id:
+          type: string
+        device_id:
+          type: string
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncOperation'
+
+    SyncPushResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [results]
+          properties:
+            results:
+              type: array
+              items:
+                type: object
+                required: [operation_id, status]
+                properties:
+                  operation_id:
+                    type: string
+                  status:
+                    type: string
+                    enum: [applied, duplicate, conflict, rejected]
+                  server_id:
+                    type: string
+                  conflict:
+                    type: object
+                    additionalProperties: true
+                  message:
+                    type: string
+
+    SyncPullResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [server_time, changes]
+          properties:
+            server_time:
+              type: string
+              format: date-time
+            changes:
+              type: array
+              items:
+                type: object
+                properties:
+                  entity:
+                    type: string
+                  action:
+                    type: string
+                  payload:
+                    type: object
+                    additionalProperties: true
